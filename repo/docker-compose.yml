@@ -1,0 +1,68 @@
+version: '3.8'
+
+services:
+  # Redis缓存 (可选，用于会话存储)
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: redis-server --appendonly yes
+    volumes:
+      - redis_data:/data
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # FastAPI后端
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    environment:
+      # 必填：OpenAI API密钥
+      - OPENAI_API_KEY=${OPENAI_API_KEY}
+      
+      # 可选：Redis缓存
+      - REDIS_URL=redis://redis:6379
+      
+      # AI模型配置
+      - OPENAI_MODEL=${OPENAI_MODEL:-gpt-4}
+      - MAX_TOKENS=${MAX_TOKENS:-300}
+      - TEMPERATURE=${TEMPERATURE:-0.8}
+      
+      # 应用配置
+      - DEBUG=${DEBUG:-True}
+      - LOG_LEVEL=${LOG_LEVEL:-INFO}
+    depends_on:
+      redis:
+        condition: service_healthy
+    volumes:
+      - ./backend:/app
+    command: ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000", "--reload"]
+
+  # React前端 (Vite)
+  frontend:
+    build:
+      context: ./frontend  
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      - VITE_API_URL=http://localhost:8000
+    depends_on:
+      - backend
+    volumes:
+      - ./frontend:/app
+      - /app/node_modules
+    command: ["npm", "run", "dev"]
+
+volumes:
+  redis_data:
+    driver: local
