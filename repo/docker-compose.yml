@@ -1,11 +1,28 @@
 version: '3.8'
 
 services:
-  # Redis缓存 (可选，用于会话存储)
+  # PostgreSQL数据库 (可选)
+  postgres:
+    image: postgres:15-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: roundtalk
+      POSTGRES_USER: roundtalk
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-roundtalk123}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U roundtalk"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # Redis缓存 (可选)  
   redis:
     image: redis:7-alpine
     restart: unless-stopped
-    command: redis-server --appendonly yes
     volumes:
       - redis_data:/data
     ports:
@@ -25,31 +42,22 @@ services:
     ports:
       - "8000:8000"
     environment:
-      # 必填：OpenAI API密钥
       - OPENAI_API_KEY=${OPENAI_API_KEY}
-      
-      # 可选：Redis缓存
+      - DATABASE_URL=postgresql://roundtalk:${POSTGRES_PASSWORD:-roundtalk123}@postgres:5432/roundtalk
       - REDIS_URL=redis://redis:6379
-      
-      # AI模型配置
-      - OPENAI_MODEL=${OPENAI_MODEL:-gpt-4}
-      - MAX_TOKENS=${MAX_TOKENS:-300}
-      - TEMPERATURE=${TEMPERATURE:-0.8}
-      
-      # 应用配置
-      - DEBUG=${DEBUG:-True}
-      - LOG_LEVEL=${LOG_LEVEL:-INFO}
     depends_on:
+      postgres:
+        condition: service_healthy
       redis:
         condition: service_healthy
     volumes:
       - ./backend:/app
-    command: ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000", "--reload"]
+    command: uvicorn main:app --host 0.0.0.0 --port 8000 --reload
 
-  # React前端 (Vite)
+  # React前端
   frontend:
     build:
-      context: ./frontend  
+      context: ./frontend
       dockerfile: Dockerfile
     restart: unless-stopped
     ports:
@@ -61,8 +69,8 @@ services:
     volumes:
       - ./frontend:/app
       - /app/node_modules
-    command: ["npm", "run", "dev"]
+    command: npm run dev
 
 volumes:
+  postgres_data:
   redis_data:
-    driver: local
